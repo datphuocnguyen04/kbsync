@@ -89,6 +89,10 @@ Resources:
                 Action: [codeconnections:UseConnection, codeconnections:GetConnectionToken]
                 Resource: !Ref GitHubConnection
                 Condition: { StringEquals: { codeconnections:FullRepositoryId: !Ref GitHubRepo } }
+              - Effect: Allow   # legacy prefix, same scope
+                Action: [codestar-connections:UseConnection, codestar-connections:GetConnectionToken]
+                Resource: !Ref GitHubConnection
+                Condition: { StringEquals: { codestar-connections:FullRepositoryId: !Ref GitHubRepo } }
 
   BuildRole:  # may push only to the kbsync ECR repository
     Type: AWS::IAM::Role
@@ -234,6 +238,10 @@ Resources:
                 Action: codeconnections:UseConnection
                 Resource: !Ref GitHubConnection
                 Condition: { StringEquals: { codeconnections:FullRepositoryId: !Ref GitHubRepo } }
+              - Effect: Allow   # CodePipeline still checks the legacy action prefix
+                Action: codestar-connections:UseConnection
+                Resource: !Ref GitHubConnection
+                Condition: { StringEquals: { codestar-connections:FullRepositoryId: !Ref GitHubRepo } }
               - Effect: Allow
                 Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject, s3:GetBucketVersioning]
                 Resource: [!GetAtt ArtifactBucket.Arn, !Sub "${ArtifactBucket.Arn}/*"]

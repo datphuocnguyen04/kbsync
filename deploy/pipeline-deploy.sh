@@ -15,6 +15,13 @@ SUBNETS=$(aws ec2 describe-subnets --region "$REGION" --filters Name=vpc-id,Valu
           --query 'Subnets[].SubnetId' --output text | tr '\t' ',')
 
 bash deploy/bootstrap.sh >/dev/null   # make sure the deploy role has the pipeline permissions
+STATUS=$(aws cloudformation describe-stacks --region "$REGION" --stack-name kbsync-pipeline --query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)
+if [ "$STATUS" = "ROLLBACK_COMPLETE" ]; then  # a failed first create can only be deleted
+  echo "== removing failed (empty) stack kbsync-pipeline"
+  aws cloudformation delete-stack --region "$REGION" --stack-name kbsync-pipeline \
+    --role-arn "arn:aws:iam::$ACCT:role/kbsync-cfn-deployer"
+  aws cloudformation wait stack-delete-complete --region "$REGION" --stack-name kbsync-pipeline
+fi
 echo "== deploying kbsync-pipeline for $REPO (PR builds: $PR)"
 aws cloudformation deploy --region "$REGION" --stack-name kbsync-pipeline --template-file deploy/pipeline.yaml \
   --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset \
