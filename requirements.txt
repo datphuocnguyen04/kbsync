@@ -1,0 +1,8 @@
+requests==2.34.2
+beautifulsoup4==4.15.0
+markdownify==1.2.4
+python-slugify==9.2.1
+PyYAML==6.0.5
+google-genai==3.11.1
+python-dotenv==1.2.4
+boto3==1.45.2
