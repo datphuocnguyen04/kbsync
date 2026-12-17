@@ -85,14 +85,14 @@ Resources:
               - Effect: Allow
                 Action: [s3:GetObject, s3:GetObjectVersion]
                 Resource: !Sub ${ArtifactBucket.Arn}/*
-              - Effect: Allow
-                Action: [codeconnections:UseConnection, codeconnections:GetConnectionToken]
+              - Effect: Allow   # clone access, limited to this repository
+                Action: [codeconnections:UseConnection, codestar-connections:UseConnection]
                 Resource: !Ref GitHubConnection
                 Condition: { StringEquals: { codeconnections:FullRepositoryId: !Ref GitHubRepo } }
-              - Effect: Allow   # legacy prefix, same scope
-                Action: [codestar-connections:UseConnection, codestar-connections:GetConnectionToken]
+              - Effect: Allow   # CodeBuild's token calls don't support the repo condition key; scoped to this one connection
+                Action: [codeconnections:GetConnection, codeconnections:GetConnectionToken,
+                         codestar-connections:GetConnection, codestar-connections:GetConnectionToken]
                 Resource: !Ref GitHubConnection
-                Condition: { StringEquals: { codestar-connections:FullRepositoryId: !Ref GitHubRepo } }
 
   BuildRole:  # may push only to the kbsync ECR repository
     Type: AWS::IAM::Role

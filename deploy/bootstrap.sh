@@ -54,7 +54,7 @@ cat > "$TMP/policy.json" <<JSON
    "codeconnections:DeleteConnection","codeconnections:GetConnection","codeconnections:TagResource",
    "codeconnections:ListTagsForResource","codeconnections:UseConnection","codeconnections:PassConnection",
    "codeconnections:GetConnectionToken","codestar-connections:PassConnection","codestar-connections:UseConnection",
-   "codestar-connections:GetConnection"],"Resource":"arn:aws:codeconnections:$REGION:$ACCT:*"},
+   "codestar-connections:GetConnection","codestar-connections:GetConnectionToken"],"Resource":"arn:aws:codeconnections:$REGION:$ACCT:*"},
  {"Sid":"PipelineLogs","Effect":"Allow","Action":["logs:CreateLogGroup","logs:DeleteLogGroup","logs:PutRetentionPolicy",
    "logs:DeleteRetentionPolicy","logs:TagResource","logs:UntagResource","logs:ListTagsForResource"],
   "Resource":"arn:aws:logs:$REGION:$ACCT:log-group:/aws/codebuild/kbsync-*"},
