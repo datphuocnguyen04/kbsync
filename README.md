@@ -44,6 +44,12 @@ docker build -t kbsync . && docker run --rm -e API_KEY=... kbsync   # runs once,
 and pushes the image. `bash deploy/run-now.sh` triggers a run immediately. `deploy/bootstrap.sh` (called by
 deploy.sh) creates the scoped role CloudFormation deploys with, plus the ECS service-linked role.
 
+## CI/CD (CodePipeline + CodeBuild, `deploy/pipeline.yaml`)
+Push to `main` → **Test** (ruff, pytest, cfn-lint, secret scan) → **Build** (image pushed to ECR as `:<commit>`)
+→ **Deploy** (CloudFormation updates the `kbsync` stack to that tag) → **Smoke test** (runs the task once, needs exit 0).
+Pull requests run the Test step and report status to GitHub. Commits that only touch `*.md`/`articles/` don't redeploy.
+Set up once with `bash deploy/pipeline-deploy.sh --enable-pr-builds`, then approve the GitHub connection in the console.
+
 ## Last run / logs
 - Daily job logs: [CloudWatch `/kbsync/daily`](https://ap-southeast-2.console.aws.amazon.com/cloudwatch/home?region=ap-southeast-2#logsV2:log-groups/log-group/$252Fkbsync$252Fdaily)
 - Last run artefact: `s3://kbsync-artefactbucket-dolc1cyrqmpc/last_run.json`. Example (first cloud run):
