@@ -15,9 +15,9 @@ DROP_TAGS = ["script", "style", "noscript", "form", "button", "svg"]
 HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"]
 INLINE = ["strong", "b", "em", "i"]
 # Author-written navigation / promo blocks to drop ("Remove nav/ads").
-NAV_SECTIONS = re.compile(r"^\s*related articles?\s*:?\s*$", re.I)
+NAV_SECTIONS = re.compile(r"^\s*related articles?\s*:?\s*$", re.IGNORECASE)
 PROMO_LINE = re.compile(r"OptiSigns is the leader in \[digital signage software\]\([^)]*\)\.?[ \t]*")
-FENCE = re.compile(r"(^```[^\n]*\n.*?^```[ \t]*$)", re.M | re.S)
+FENCE = re.compile(r"(^```[^\n]*\n.*?^```[ \t]*$)", re.MULTILINE | re.DOTALL)
 
 
 def _code_language(el: Tag) -> str:
@@ -53,7 +53,7 @@ def _normalize_text(soup: BeautifulSoup) -> None:
     for s in list(soup.find_all(string=True)):
         if isinstance(s, Comment) or _in_code(s):
             continue
-        new = s.replace("\xa0", " ").replace("​", "").replace("<", "\\<")
+        new = s.replace("\xa0", " ").replace("\u200b", "").replace("<", "\\<")
         if new != s:
             s.replace_with(NavigableString(new))
 
@@ -223,9 +223,9 @@ def _clean(soup: BeautifulSoup) -> None:
 def _tidy(text: str) -> str:
     """Whitespace cleanup for prose segments only (never inside fenced code)."""
     text = PROMO_LINE.sub("", text)
-    text = re.sub(r"[ \t]+$", "", text, flags=re.M)        # trailing spaces
+    text = re.sub(r"[ \t]+$", "", text, flags=re.MULTILINE)        # trailing spaces
     text = re.sub(r"(\S)[ ]{2,}(\S)", r"\1 \2", text)        # double spaces mid-line
-    text = re.sub(r"^ (?=[^\s\-*+\d>|])", "", text, flags=re.M)  # stray single leading space
+    text = re.sub(r"^ (?=[^\s\-*+\d>|])", "", text, flags=re.MULTILINE)  # stray single leading space
     return re.sub(r"\n{3,}", "\n\n", text)                  # blank-line runs
 
 

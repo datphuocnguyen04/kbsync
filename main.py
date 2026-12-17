@@ -14,7 +14,7 @@ import logging
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -48,7 +48,7 @@ def main() -> int:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
-    started = datetime.now(timezone.utc)
+    started = datetime.now(UTC)
     t0 = time.monotonic()
     scraped = scrape(args.out, args.limit, args.include_query)
     summary = {
@@ -82,7 +82,7 @@ def main() -> int:
 
     summary["failed"] = summary.get("failed", 0) + scraped.failed
     summary["duration_s"] = round(time.monotonic() - t0, 1)
-    summary["finished_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    summary["finished_at"] = datetime.now(UTC).isoformat(timespec="seconds")
     log.info("SUMMARY " + " ".join(f"{k}={v}" for k, v in summary.items() if not k.endswith("_at")))
     publish_last_run(summary, args.last_run)
     return 1 if summary["failed"] else 0

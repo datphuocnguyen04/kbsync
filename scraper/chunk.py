@@ -21,7 +21,7 @@ MIN_WORDS = 60
 OVERLAP_MAX_WORDS = 60
 
 IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
-NOISE_ALT = re.compile(r"^(image|mceclip\d*|.*\.(png|jpe?g|gif|webp))$", re.I)
+NOISE_ALT = re.compile(r"^(image|mceclip\d*|.*\.(png|jpe?g|gif|webp))$", re.IGNORECASE)
 
 
 @dataclass
@@ -129,7 +129,7 @@ def chunk_article(md: str) -> list[Chunk]:
     title, url, article_id = meta["title"], meta["url"], int(meta["article_id"])
 
     # Drop the H1 + Article URL lines (re-added per chunk) and image URLs (noise for embeddings).
-    body = re.sub(r"^# .*\n|^Article URL: .*\n", "", body, count=2, flags=re.M)
+    body = re.sub(r"^# .*\n|^Article URL: .*\n", "", body, count=2, flags=re.MULTILINE)
     body = IMAGE.sub(_image_alt, body)
     blocks = [b for b in _blocks(body) if b.strip() and b.strip() != "---"]
 

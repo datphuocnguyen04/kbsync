@@ -1,5 +1,5 @@
-from scraper.chunk import Chunk
 from kb.sync import plan_delta
+from scraper.chunk import Chunk
 
 
 def ch(aid, i, text):

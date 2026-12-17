@@ -61,7 +61,10 @@ def plan_delta(local: Local, remote: Remote, live_ids: set[str]) -> Delta:
 
 
 def apply_delta(client, store_name: str, delta: Delta, workers: int = 8) -> dict:
-    from kb.gemini_store import delete_documents, upload_chunks  # keeps plan_delta importable without the SDK
+    from kb.gemini_store import (  # keeps plan_delta importable without the SDK
+        delete_documents,
+        upload_chunks,
+    )
 
     # Upload first, then delete: if the run dies halfway, the store has duplicates (fixed next run), never gaps.
     upload_failed = upload_chunks(client, store_name, delta.uploads, workers=workers) if delta.uploads else 0
