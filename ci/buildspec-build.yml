@@ -1,0 +1,19 @@
+# CD: build the image and push it to ECR tagged with the commit (and :latest).
+version: 0.2
+env:
+  exported-variables:
+    - IMAGE_TAG
+phases:
+  pre_build:
+    commands:
+      - IMAGE_TAG=$(echo "$CODEBUILD_RESOLVED_SOURCE_VERSION" | cut -c1-12)
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "${REPO_URI%%/*}"
+  build:
+    commands:
+      - docker build -t "$REPO_URI:$IMAGE_TAG" -t "$REPO_URI:latest" .
+  post_build:
+    commands:
+      - test "$CODEBUILD_BUILD_SUCCEEDING" = "1"   # post_build runs even after a failed build
+      - docker push "$REPO_URI:$IMAGE_TAG"
+      - docker push "$REPO_URI:latest"
+      - echo "pushed $REPO_URI:$IMAGE_TAG"

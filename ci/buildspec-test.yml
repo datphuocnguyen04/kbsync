@@ -1,0 +1,14 @@
+# CI: lint, unit tests, template lint, secret scan. Used by the pipeline Test stage and by PR builds.
+version: 0.2
+phases:
+  install:
+    runtime-versions:
+      python: 3.12
+    commands:
+      - pip install -q -r requirements.txt -r requirements-dev.txt
+  build:
+    commands:
+      - ruff check .
+      - pytest -q
+      - cfn-lint deploy/*.yaml
+      - python ci/secret_scan.py

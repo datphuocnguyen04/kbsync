@@ -1,0 +1,316 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: CI/CD for kbsync - GitHub -> test -> build image -> deploy kbsync stack -> smoke test.
+
+Parameters:
+  GitHubRepo:
+    Type: String
+    Description: owner/repo on GitHub, e.g. alice/kbsync
+  GitHubActorId:
+    Type: String
+    Description: Numeric GitHub user id allowed to trigger PR builds (public repo - strangers' PRs must not run builds)
+  Branch:
+    Type: String
+    Default: main
+  VpcId:
+    Type: String
+  SubnetIds:
+    Type: CommaDelimitedList
+  CfnDeployRoleName:
+    Type: String
+    Default: kbsync-cfn-deployer
+  EnablePrBuilds:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "false"
+    Description: Turn on only after the GitHub connection is AVAILABLE (webhook creation needs it).
+
+Conditions:
+  PrBuilds: !Equals [!Ref EnablePrBuilds, "true"]
+
+Resources:
+  GitHubConnection:
+    Type: AWS::CodeConnections::Connection
+    Properties:
+      ConnectionName: kbsync-github
+      ProviderType: GitHub   # created PENDING - approve once in Console > Developer Tools > Connections
+
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      LifecycleConfiguration:
+        Rules: [{ Id: expire-artifacts, Status: Enabled, ExpirationInDays: 30 }]
+
+  # ---------- CodeBuild ----------
+  TestLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: /aws/codebuild/kbsync-test, RetentionInDays: 30 }
+  BuildLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: /aws/codebuild/kbsync-build, RetentionInDays: 30 }
+  SmokeLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: /aws/codebuild/kbsync-smoke, RetentionInDays: 30 }
+  PrLogs:
+    Type: AWS::Logs::LogGroup
+    Condition: PrBuilds
+    Properties: { LogGroupName: /aws/codebuild/kbsync-pr, RetentionInDays: 30 }
+
+  TestRole:  # tests need no AWS access beyond logs + pipeline artifacts
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: codebuild.amazonaws.com }, Action: sts:AssumeRole,
+                      Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } } }]
+      Policies:
+        - PolicyName: test
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource:
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/kbsync-test:*
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/kbsync-pr:*
+              - Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource: !Sub ${ArtifactBucket.Arn}/*
+              - Effect: Allow
+                Action: [codeconnections:UseConnection, codeconnections:GetConnectionToken]
+                Resource: !Ref GitHubConnection
+                Condition: { StringEquals: { codeconnections:FullRepositoryId: !Ref GitHubRepo } }
+
+  BuildRole:  # may push only to the kbsync ECR repository
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: codebuild.amazonaws.com }, Action: sts:AssumeRole,
+                      Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } } }]
+      Policies:
+        - PolicyName: build
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/kbsync-build:*
+              - Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource: !Sub ${ArtifactBucket.Arn}/*
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"   # this action has no resource scope
+              - Effect: Allow
+                Action: [ecr:BatchCheckLayerAvailability, ecr:BatchGetImage, ecr:GetDownloadUrlForLayer,
+                         ecr:InitiateLayerUpload, ecr:UploadLayerPart, ecr:CompleteLayerUpload, ecr:PutImage]
+                Resource: !Sub arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/kbsync
+
+  SmokeRole:  # may only start/inspect the kbsync task
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: codebuild.amazonaws.com }, Action: sts:AssumeRole,
+                      Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } } }]
+      Policies:
+        - PolicyName: smoke
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/kbsync-smoke:*
+              - Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource: !Sub ${ArtifactBucket.Arn}/*
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/kbsync/*
+              - Effect: Allow
+                Action: ecs:RunTask
+                Resource: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/kbsync:*
+                Condition: { ArnEquals: { ecs:cluster: !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:cluster/kbsync" } }
+              - Effect: Allow
+                Action: ecs:DescribeTasks
+                Resource: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/kbsync/*
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource:
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/kbsync-ExecutionRole-*
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/kbsync-TaskRole-*
+                Condition: { StringLike: { iam:PassedToService: ecs-tasks.amazonaws.com } }
+
+  TestProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: kbsync-test
+      ServiceRole: !GetAtt TestRole.Arn
+      Source: { Type: CODEPIPELINE, BuildSpec: ci/buildspec-test.yml }
+      Artifacts: { Type: CODEPIPELINE }
+      Environment: { Type: LINUX_CONTAINER, ComputeType: BUILD_GENERAL1_SMALL, Image: aws/codebuild/amazonlinux-x86_64-standard:5.0 }
+      LogsConfig: { CloudWatchLogs: { Status: ENABLED, GroupName: !Ref TestLogs } }
+      TimeoutInMinutes: 15
+
+  BuildProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: kbsync-build
+      ServiceRole: !GetAtt BuildRole.Arn
+      Source: { Type: CODEPIPELINE, BuildSpec: ci/buildspec-build.yml }
+      Artifacts: { Type: CODEPIPELINE }
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: aws/codebuild/amazonlinux-x86_64-standard:5.0
+        PrivilegedMode: true   # needed to run Docker inside the build
+        EnvironmentVariables:
+          - { Name: REPO_URI, Value: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/kbsync" }
+      LogsConfig: { CloudWatchLogs: { Status: ENABLED, GroupName: !Ref BuildLogs } }
+      TimeoutInMinutes: 20
+
+  SmokeProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: kbsync-smoke
+      ServiceRole: !GetAtt SmokeRole.Arn
+      Source: { Type: CODEPIPELINE, BuildSpec: ci/buildspec-smoke.yml }
+      Artifacts: { Type: CODEPIPELINE }
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: aws/codebuild/amazonlinux-x86_64-standard:5.0
+        EnvironmentVariables:
+          - { Name: SUBNETS, Value: !Join [",", !Ref SubnetIds] }
+      LogsConfig: { CloudWatchLogs: { Status: ENABLED, GroupName: !Ref SmokeLogs } }
+      TimeoutInMinutes: 20
+
+  PrProject:  # runs the test buildspec on pull requests from the repo owner, reports status to GitHub
+    Type: AWS::CodeBuild::Project
+    Condition: PrBuilds
+    Properties:
+      Name: kbsync-pr
+      ServiceRole: !GetAtt TestRole.Arn
+      Source:
+        Type: GITHUB
+        Location: !Sub https://github.com/${GitHubRepo}.git
+        BuildSpec: ci/buildspec-test.yml
+        ReportBuildStatus: true
+        Auth: { Type: CODECONNECTIONS, Resource: !Ref GitHubConnection }
+      Artifacts: { Type: NO_ARTIFACTS }
+      Environment: { Type: LINUX_CONTAINER, ComputeType: BUILD_GENERAL1_SMALL, Image: aws/codebuild/amazonlinux-x86_64-standard:5.0 }
+      LogsConfig: { CloudWatchLogs: { Status: ENABLED, GroupName: !Ref PrLogs } }
+      TimeoutInMinutes: 15
+      Triggers:
+        Webhook: true
+        FilterGroups:
+          - - { Type: EVENT, Pattern: "PULL_REQUEST_CREATED,PULL_REQUEST_UPDATED,PULL_REQUEST_REOPENED" }
+            - { Type: ACTOR_ACCOUNT_ID, Pattern: !Sub "^${GitHubActorId}$" }
+
+  # ---------- Pipeline ----------
+  PipelineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: codepipeline.amazonaws.com }, Action: sts:AssumeRole,
+                      Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } } }]
+      Policies:
+        - PolicyName: pipeline
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: codeconnections:UseConnection
+                Resource: !Ref GitHubConnection
+                Condition: { StringEquals: { codeconnections:FullRepositoryId: !Ref GitHubRepo } }
+              - Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject, s3:GetBucketVersioning]
+                Resource: [!GetAtt ArtifactBucket.Arn, !Sub "${ArtifactBucket.Arn}/*"]
+              - Effect: Allow
+                Action: [codebuild:StartBuild, codebuild:BatchGetBuilds]
+                Resource: [!GetAtt TestProject.Arn, !GetAtt BuildProject.Arn, !GetAtt SmokeProject.Arn]
+              - Effect: Allow
+                Action: [cloudformation:DescribeStacks, cloudformation:CreateStack, cloudformation:UpdateStack,
+                         cloudformation:DescribeStackEvents, cloudformation:GetTemplate]
+                Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/kbsync/*
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${CfnDeployRoleName}
+                Condition: { StringEquals: { iam:PassedToService: cloudformation.amazonaws.com } }
+
+  Pipeline:
+    Type: AWS::CodePipeline::Pipeline
+    Properties:
+      Name: kbsync-pipeline
+      PipelineType: V2
+      ExecutionMode: QUEUED
+      RoleArn: !GetAtt PipelineRole.Arn
+      ArtifactStore: { Type: S3, Location: !Ref ArtifactBucket }
+      Triggers:
+        - ProviderType: CodeStarSourceConnection
+          GitConfiguration:
+            SourceActionName: Source
+            Push:
+              - Branches: { Includes: [!Ref Branch] }
+                FilePaths:
+                  Excludes: ["articles/**", "*.md", "docs/**"]   # content/docs-only commits don't redeploy
+      Stages:
+        - Name: Source
+          Actions:
+            - Name: Source
+              Namespace: SourceVariables
+              ActionTypeId: { Category: Source, Owner: AWS, Provider: CodeStarSourceConnection, Version: "1" }
+              OutputArtifacts: [{ Name: Src }]
+              Configuration:
+                ConnectionArn: !Ref GitHubConnection
+                FullRepositoryId: !Ref GitHubRepo
+                BranchName: !Ref Branch
+                OutputArtifactFormat: CODE_ZIP
+        - Name: Test
+          Actions:
+            - Name: LintAndTest
+              ActionTypeId: { Category: Build, Owner: AWS, Provider: CodeBuild, Version: "1" }
+              InputArtifacts: [{ Name: Src }]
+              Configuration: { ProjectName: !Ref TestProject }
+        - Name: Build
+          Actions:
+            - Name: Image
+              Namespace: BuildVariables
+              ActionTypeId: { Category: Build, Owner: AWS, Provider: CodeBuild, Version: "1" }
+              InputArtifacts: [{ Name: Src }]
+              Configuration: { ProjectName: !Ref BuildProject }
+        - Name: Deploy
+          Actions:
+            - Name: UpdateStack
+              ActionTypeId: { Category: Deploy, Owner: AWS, Provider: CloudFormation, Version: "1" }
+              InputArtifacts: [{ Name: Src }]
+              Configuration:
+                ActionMode: CREATE_UPDATE
+                StackName: kbsync
+                TemplatePath: Src::deploy/aws.yaml
+                Capabilities: CAPABILITY_IAM
+                RoleArn: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${CfnDeployRoleName}
+                ParameterOverrides: !Sub
+                  - '{"ImageTag":"#{BuildVariables.IMAGE_TAG}","VpcId":"${VpcId}","SubnetIds":"${Subnets}"}'
+                  - { Subnets: !Join [",", !Ref SubnetIds] }
+            - Name: SmokeTest
+              RunOrder: 2
+              ActionTypeId: { Category: Build, Owner: AWS, Provider: CodeBuild, Version: "1" }
+              InputArtifacts: [{ Name: Src }]
+              Configuration: { ProjectName: !Ref SmokeProject }
+
+Outputs:
+  ConnectionArn: { Value: !Ref GitHubConnection }
+  PipelineConsoleUrl:
+    Value: !Sub https://${AWS::Region}.console.aws.amazon.com/codesuite/codepipeline/pipelines/kbsync-pipeline/view?region=${AWS::Region}

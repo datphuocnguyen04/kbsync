@@ -1,0 +1,13 @@
+# Post-deploy smoke test: run the freshly deployed task once and require exit code 0.
+version: 0.2
+phases:
+  build:
+    commands:
+      - out() { aws cloudformation describe-stacks --stack-name kbsync --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
+      - TASKDEF=$(out TaskDefinitionArn); SG=$(out SecurityGroupId)
+      - echo "running $TASKDEF"
+      - TASK=$(aws ecs run-task --cluster kbsync --launch-type FARGATE --task-definition "$TASKDEF" --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=ENABLED}" --query 'tasks[0].taskArn' --output text)
+      - aws ecs wait tasks-stopped --cluster kbsync --tasks "$TASK"
+      - CODE=$(aws ecs describe-tasks --cluster kbsync --tasks "$TASK" --query 'tasks[0].containers[0].exitCode' --output text)
+      - echo "task $TASK exit code $CODE"
+      - test "$CODE" = "0"

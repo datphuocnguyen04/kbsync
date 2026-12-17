@@ -42,7 +42,23 @@ cat > "$TMP/policy.json" <<JSON
   "Resource":"arn:aws:iam::$ACCT:role/kbsync-*",
   "Condition":{"ArnEquals":{"iam:PolicyARN":"arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"}}},
  {"Sid":"Scheduler","Effect":"Allow","Action":["scheduler:CreateSchedule","scheduler:UpdateSchedule","scheduler:DeleteSchedule",
-   "scheduler:GetSchedule"],"Resource":"arn:aws:scheduler:$REGION:$ACCT:schedule/default/kbsync-*"}
+   "scheduler:GetSchedule"],"Resource":"arn:aws:scheduler:$REGION:$ACCT:schedule/default/kbsync-*"},
+ {"Sid":"PipelineStack","Effect":"Allow","Action":["codepipeline:CreatePipeline","codepipeline:UpdatePipeline",
+   "codepipeline:DeletePipeline","codepipeline:GetPipeline","codepipeline:GetPipelineState","codepipeline:TagResource",
+   "codepipeline:UntagResource","codepipeline:ListTagsForResource"],
+  "Resource":"arn:aws:codepipeline:$REGION:$ACCT:kbsync-*"},
+ {"Sid":"CodeBuildProjects","Effect":"Allow","Action":["codebuild:CreateProject","codebuild:UpdateProject",
+   "codebuild:DeleteProject","codebuild:BatchGetProjects","codebuild:CreateWebhook","codebuild:UpdateWebhook",
+   "codebuild:DeleteWebhook"],"Resource":"arn:aws:codebuild:$REGION:$ACCT:project/kbsync-*"},
+ {"Sid":"CodeConnectionsNoNameScope","Effect":"Allow","Action":["codeconnections:CreateConnection",
+   "codeconnections:DeleteConnection","codeconnections:GetConnection","codeconnections:TagResource",
+   "codeconnections:ListTagsForResource","codeconnections:UseConnection","codeconnections:PassConnection",
+   "codeconnections:GetConnectionToken"],"Resource":"arn:aws:codeconnections:$REGION:$ACCT:connection/*"},
+ {"Sid":"PipelineLogs","Effect":"Allow","Action":["logs:CreateLogGroup","logs:DeleteLogGroup","logs:PutRetentionPolicy",
+   "logs:DeleteRetentionPolicy","logs:TagResource","logs:UntagResource","logs:ListTagsForResource"],
+  "Resource":"arn:aws:logs:$REGION:$ACCT:log-group:/aws/codebuild/kbsync-*"},
+ {"Sid":"ArtifactBucketLifecycle","Effect":"Allow","Action":["s3:PutLifecycleConfiguration","s3:GetLifecycleConfiguration"],
+  "Resource":"arn:aws:s3:::kbsync-*"}
 ]}
 JSON
 
