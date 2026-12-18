@@ -21,18 +21,13 @@ docker build -t kbsync . && docker run --rm -e API_KEY=... kbsync   # runs once,
 
 ## How it works
 
-```mermaid
-flowchart LR
-    Z["🌐 OptiSigns Help Center<br/>Zendesk API"] -->|"399 articles"| M["🧹 Clean Markdown<br/>one .md per article"]
-    M --> C["✂️ Chunks<br/>split by heading, ≤ 300 words"]
-    C --> D{"🔍 Chunk hash<br/>already in store?"}
-    D -->|"no: new or changed"| U["⬆️ Upload chunk"]
-    D -->|"yes"| S["⏭️ Skip"]
-    U --> G[("🧠 Gemini File Search<br/>2,056 chunks")]
-    Q["🙋 Question"] --> B["🤖 OptiBot"]
-    G -.->|"best matching chunks"| B
-    B --> A["💬 Answer: ≤ 5 bullets<br/>+ Article URL"]
-```
+**① Build & sync the knowledge base** (daily)
+
+<img src="docs/sync.png" width="784" alt="Help Center → clean Markdown → chunks → already in store? → upload or skip → Gemini File Search">
+
+**② Answer a question**
+
+<img src="docs/ask.png" width="560" alt="Question → OptiBot searches Gemini File Search → answer with up to 5 bullets and Article URL">
 
 | Step | What happens | Code |
 |---|---|---|
@@ -41,16 +36,11 @@ flowchart LR
 | 🔍 Delta | Compare each chunk's SHA-256 with the store: upload only new/changed, delete stale, skip the rest | `kb/sync.py` |
 | 🤖 Answer | Gemini + File Search answers only from the docs, citing up to 3 Article URLs | `ask.py` |
 
-**Every day, on AWS:**
+**③ Every day, on AWS**
 
-```mermaid
-flowchart LR
-    T["⏰ EventBridge Scheduler<br/>daily 02:00 UTC"] --> R["🐳 Docker container<br/>ECS Fargate runs main.py"]
-    K["🔐 SSM Parameter Store<br/>API key, encrypted"] -.-> R
-    R --> G2[("🧠 Gemini File Search")]
-    R --> L["📜 CloudWatch Logs<br/>added / updated / skipped"]
-    R --> J["📄 S3<br/>last_run.json"]
-```
+<img src="docs/daily-job.png" width="440" alt="EventBridge Scheduler 02:00 UTC → Docker on ECS Fargate (API key from SSM) → Gemini, CloudWatch Logs, S3 last_run.json">
+
+<sub>Diagram sources: <code>docs/*.mmd</code> (Mermaid), rendered to PNG.</sub>
 
 <details>
 <summary><b>✂️ Chunking strategy (details)</b></summary>

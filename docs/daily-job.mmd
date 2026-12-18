@@ -1,0 +1,6 @@
+flowchart LR
+    T["⏰ EventBridge Scheduler<br/>daily 02:00 UTC"] --> R["🐳 Docker container<br/>ECS Fargate runs main.py"]
+    K["🔐 SSM Parameter Store<br/>API key, encrypted"] -.-> R
+    R --> G2[("🧠 Gemini File Search")]
+    R --> L["📜 CloudWatch Logs<br/>added / updated / skipped"]
+    R --> J["📄 S3<br/>last_run.json"]

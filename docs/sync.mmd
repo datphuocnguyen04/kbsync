@@ -1,0 +1,7 @@
+flowchart LR
+    Z["🌐 OptiSigns<br/>Help Center"] -->|"399 articles"| M["🧹 Clean<br/>Markdown"]
+    M --> C["✂️ Chunks<br/>≤ 300 words"]
+    C --> D{"🔍 Already<br/>in store?"}
+    D -->|"no: new or changed"| U["⬆️ Upload"]
+    D -->|"yes"| S["⏭️ Skip"]
+    U --> G[("🧠 Gemini<br/>File Search")]

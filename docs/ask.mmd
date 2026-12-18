@@ -1,0 +1,5 @@
+flowchart LR
+    Q["🙋 Question"] --> B["🤖 OptiBot"]
+    B -->|"search"| G[("🧠 Gemini<br/>File Search")]
+    G -->|"best matching chunks"| B
+    B --> A["💬 Answer<br/>≤ 5 bullets + Article URL"]
