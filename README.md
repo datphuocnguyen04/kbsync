@@ -14,29 +14,65 @@ cp .env.sample .env                                  # set GEMINI_API_KEY (or AP
 ```bash
 python main.py                         # scrape all articles + upload only the delta
 python main.py --limit 35 --no-upload  # scrape/convert only (writes articles/*.md)
-python ask.py "How do I add a YouTube video?"
+python ask.py "How do I add a YouTube video?"   # one question (or no argument: interactive)
 pytest -q                              # offline tests: converter, chunker, delta planner
 docker build -t kbsync . && docker run --rm -e API_KEY=... kbsync   # runs once, exits 0
 ```
 
 ## How it works
-- **Scrape → Markdown** (`scraper/`): Help Center API, body HTML cleaned with BeautifulSoup, converted with markdownify.
-  Keeps headings, code blocks, tables and links (relative → absolute, Zendesk anchors → GitHub heading anchors);
-  drops inline styles, empty tags and author-added nav/promo ("Related Articles", tagline). One file per article:
-  `articles/<slug>.md` with YAML front matter + an `Article URL:` line.
-- **Chunking** (`scraper/chunk.py`): split at `##` sections; a section over **300 words** is split at `###`, then by
-  paragraph with one short paragraph of overlap; sections under 60 words merge into the next. Code fences and tables
-  are never cut (oversize ones are split by line with the fence/table header repeated). Every chunk starts with
-  `# Title — Section` and `Article URL: …`, so any retrieved chunk can be cited. Chunks are uploaded as **one
-  document each** with Gemini chunking set to 512 / overlap 0, so Gemini doesn't re-split them and our chunk
-  count is exact. Image URLs are dropped from chunks (alt text kept) — they add noise to embeddings.
-- **Delta** (`kb/sync.py`): each store document carries `article_id` and `chunk_sha` (sha256 of the chunk text).
-  Each run compares local chunk hashes with the store: new article → **added**; some hashes differ → **updated**
-  (only changed chunks uploaded, stale ones deleted); identical → **skipped**; article no longer published in
-  Zendesk → **deleted**. The store itself is the state, so the container needs no disk. Uploads are sent in
-  parallel and polled together.
-- **Daily job** (`deploy/`): ECS Fargate task (this Docker image) started by EventBridge Scheduler at 02:00 UTC,
-  key injected from SSM Parameter Store, logs in CloudWatch, `last_run.json` written to S3.
+
+```mermaid
+flowchart LR
+    Z["🌐 OptiSigns Help Center<br/>Zendesk API"] -->|"399 articles"| M["🧹 Clean Markdown<br/>one .md per article"]
+    M --> C["✂️ Chunks<br/>split by heading, ≤ 300 words"]
+    C --> D{"🔍 Chunk hash<br/>already in store?"}
+    D -->|"no: new or changed"| U["⬆️ Upload chunk"]
+    D -->|"yes"| S["⏭️ Skip"]
+    U --> G[("🧠 Gemini File Search<br/>2,056 chunks")]
+    Q["🙋 Question"] --> B["🤖 OptiBot"]
+    G -.->|"best matching chunks"| B
+    B --> A["💬 Answer: ≤ 5 bullets<br/>+ Article URL"]
+```
+
+| Step | What happens | Code |
+|---|---|---|
+| 🧹 Scrape | Fetch every article, keep headings, code, tables and links; drop nav, ads, "Related Articles" | `scraper/convert.py` |
+| ✂️ Chunk | Split at headings; each chunk starts with `# Title — Section` + `Article URL:` so it can be cited | `scraper/chunk.py` |
+| 🔍 Delta | Compare each chunk's SHA-256 with the store: upload only new/changed, delete stale, skip the rest | `kb/sync.py` |
+| 🤖 Answer | Gemini + File Search answers only from the docs, citing up to 3 Article URLs | `ask.py` |
+
+**Every day, on AWS:**
+
+```mermaid
+flowchart LR
+    T["⏰ EventBridge Scheduler<br/>daily 02:00 UTC"] --> R["🐳 Docker container<br/>ECS Fargate runs main.py"]
+    K["🔐 SSM Parameter Store<br/>API key, encrypted"] -.-> R
+    R --> G2[("🧠 Gemini File Search")]
+    R --> L["📜 CloudWatch Logs<br/>added / updated / skipped"]
+    R --> J["📄 S3<br/>last_run.json"]
+```
+
+<details>
+<summary><b>✂️ Chunking strategy (details)</b></summary>
+
+- Split at `##` sections; a section over **300 words** is split at `###`, then by paragraph with one short paragraph of overlap.
+- Sections under 60 words merge into the next one. Code fences and tables are never cut (oversize ones are split by line, repeating the fence/table header).
+- Each chunk is uploaded as **one document** (Gemini chunking 512 / overlap 0), so Gemini doesn't re-split it and the chunk count is exact.
+- Image URLs are dropped from chunks (alt text kept): they only add noise to embeddings.
+</details>
+
+<details>
+<summary><b>🔍 Delta rules (details)</b></summary>
+
+| Article state | Result | What is sent |
+|---|---|---|
+| Not in the store yet | **added** | all its chunks |
+| Some chunk hashes differ | **updated** | only the changed chunks; stale ones deleted |
+| All hashes match | **skipped** | nothing |
+| No longer published | **deleted** | its chunks removed |
+
+The store itself is the state (each document carries `article_id` + `chunk_sha`), so the container needs no disk.
+</details>
 
 ## Deploy (AWS, `ap-southeast-2`)
 `bash deploy/deploy.sh` stores the key in SSM (SecureString), deploys `deploy/aws.yaml` with CloudFormation
@@ -57,6 +93,7 @@ Set up once with `bash deploy/pipeline-deploy.sh --enable-pr-builds`, then appro
 - First full build: 399 articles → 2,056 chunks embedded (one store document each). A one-chunk edit uploads 1 chunk.
 
 ## Assistant (sanity check)
-System prompt: verbatim from the brief (`ask.py`). Model: `gemini-3.5-flash` with fallbacks.
+System prompt: verbatim from the brief (`ask.py`). Model: `gemini-3.5-flash` with low thinking (~5 s per answer),
+falling back to `-flash-lite` / `2.5-flash` if a model is busy or slow. If no doc matches, it says so instead of guessing.
 
 ![OptiBot answering "How do I add a YouTube video?"](docs/screenshot.png)
