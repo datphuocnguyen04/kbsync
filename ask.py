@@ -19,8 +19,11 @@ SYSTEM_PROMPT = """You are OptiBot, the customer-support bot for OptiSigns.com.
 • Max 5 bullet points; else link to the doc.
 • Cite up to 3 "Article URL:" lines per reply."""
 
-# Tried in order; a busy model (503/429) falls through to the next one.
+# Tried in order; a busy (429/5xx) or too-slow model falls through to the next one.
 FALLBACK_MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
+# Per-model time limit: an overloaded model can hang for minutes instead of returning 503.
+TIMEOUT_S = max(10, int(os.getenv("ASK_TIMEOUT_S", "30")))  # API minimum is 10 s
+FALLTHROUGH_CODES = (429, 500, 502, 503, 504)
 
 
 def _generate(client, store_name: str, question: str):
@@ -29,18 +32,27 @@ def _generate(client, store_name: str, question: str):
     config = types.GenerateContentConfig(
         system_instruction=SYSTEM_PROMPT,
         tools=[types.Tool(file_search=types.FileSearch(file_search_store_names=[store_name]))],
+        http_options=types.HttpOptions(timeout=TIMEOUT_S * 1000),
     )
     for i, model in enumerate(models):
+        last = i == len(models) - 1
         try:
             return model, client.models.generate_content(model=model, contents=question, config=config)
         except errors.APIError as e:
-            if e.code not in (429, 503) or i == len(models) - 1:
+            if e.code == 402:
+                sys.exit("Gemini prepayment credits are depleted - top up in AI Studio > Billing.")
+            if e.code not in FALLTHROUGH_CODES or last:
                 raise
-            print(f"[{model} unavailable ({e.code}), trying {models[i + 1]}]", file=sys.stderr)
+            reason = "timed out" if e.code == 504 else f"unavailable ({e.code})"
+        except Exception as e:  # client-side timeout or connection error
+            if last or "timeout" not in type(e).__name__.lower():
+                raise
+            reason = "timed out"
+        print(f"[{model} {reason}, trying {models[i + 1]}]", file=sys.stderr)
 
 
 def ask(question: str) -> None:
-    client = make_client(sdk_retry_attempts=2)  # fail fast so the fallback can kick in
+    client = make_client(sdk_retry_attempts=1)  # no SDK retries: the model fallback handles failures
     store = get_or_create_store(client)
     model, resp = _generate(client, store.name, question)
     print(f"Q: {question}\n")
